@@ -44,4 +44,25 @@ describe('BattleshipEngine', () => {
     expect(lastEvent.gameOver).toBe(true);
     expect(lastEvent.winner).toBe('player');
   });
+
+  it('resolve tiros P2P descentralizados e alterna turnos corretamente', () => {
+    const host = new BattleshipEngine();
+    const guest = new BattleshipEngine();
+    host.randomizeFleet('player');
+    guest.randomizeFleet('player');
+
+    expect(host.startP2PBattle('player').ok).toBe(true);
+    expect(guest.startP2PBattle('enemy').ok).toBe(true);
+
+    const targetCoord = guest.sides.player.ships[0].cells[0];
+    const hitRes = guest.resolveIncomingP2PShot(targetCoord);
+    expect(hitRes.valid).toBe(true);
+    expect(hitRes.hit).toBe(true);
+    expect(hitRes.sunk).toBe(false);
+    expect(guest.turn).toBe('player'); // Agora é a vez do guest
+
+    const hostRecorded = host.recordOutgoingP2PResult(targetCoord, hitRes, 'destroyer');
+    expect(hostRecorded.hit).toBe(true);
+    expect(host.turn).toBe('enemy'); // Host aguarda o guest
+  });
 });

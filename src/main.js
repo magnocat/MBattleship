@@ -52,6 +52,38 @@ let hwidHash = '';
 let placementOrientation = 'H';
 let isAnimatingTurn = false;
 
+const p2pState = {
+  localReady: false,
+  remoteReady: false,
+  localRematch: null,
+  remoteRematch: null,
+  awaitingResult: false,
+};
+
+function updateTurnStatus() {
+  if (engine.phase !== 'playing') return;
+  if (engine.turn === 'player') {
+    ui.setStatus('SUA VEZ! Ataque no Radar Inimigo (Vermelho)');
+  } else {
+    const opp = gameState.mode === 'p2p' ? gameState.remoteCaptainName || 'Oponente' : 'IA';
+    ui.setStatus(`TURNO DE ${opp.toUpperCase()} — Aguarde...`);
+  }
+}
+
+function tryStartP2PCombat() {
+  if (gameState.mode !== 'p2p' || engine.phase !== 'setup') return;
+  if (!p2pState.localReady || !p2pState.remoteReady) return;
+
+  const startingTurn = p2p.isHost ? 'player' : 'enemy';
+  const res = engine.startP2PBattle(startingTurn);
+  if (res.ok) {
+    sound.startAmbientMusic();
+    refreshAllViews();
+    updateTurnStatus();
+    ui.appendLog(`Batalha P2P iniciada! Primeiro turno: ${startingTurn === 'player' ? gameState.captainName : gameState.remoteCaptainName || 'Oponente'}.`);
+  }
+}
+
 const allyRadar = new Radar2D(document.getElementById('ally-radar'), {
   mode: 'ally',
   onCellActivate: (coord) => handleAllyCellClick(coord),
@@ -71,25 +103,119 @@ const enemyRadar = new Radar2D(document.getElementById('enemy-radar'), {
 });
 
 const p2p = new P2PManager({
-  onReady: (id) => {
+  onReady: (id, isHost) => {
     gameState.p2p.roomId = id;
+    gameState.p2p.isHost = isHost;
     const url = `${window.location.origin}${window.location.pathname}?sala=${id}`;
     const box = document.getElementById('p2p-link-box');
-    if (box) box.textContent = `Convite P2P: ${url}`;
+    if (box && isHost) box.textContent = `Convite P2P: ${url}`;
     ui.setP2PHeader(gameState.captainName, gameState.remoteCaptainName, true);
+    ui.setStatus(isHost ? 'Sala P2P criada! Envie o link e posicione sua frota.' : 'Conectando ao anfitrião P2P...');
   },
   onConnected: () => {
     gameState.p2p.connected = true;
     p2p.send({ type: 'hello', captainName: gameState.captainName });
-    ui.setStatus('Oponente P2P conectado!');
+    if (p2pState.localReady && p2p.localCommitHash) {
+      p2p.send({ type: 'ready', commitHash: p2p.localCommitHash });
+    }
+    ui.setStatus('Oponente conectado! Posicione os navios e clique em Iniciar Batalha.');
     ui.appendLog('Conexão P2P estabelecida.');
   },
   onRemoteHello: (name) => {
     gameState.remoteCaptainName = name || 'Oponente';
     ui.setP2PHeader(gameState.captainName, gameState.remoteCaptainName, true);
   },
-  onCommit: () => {
-    ui.appendLog('Compromisso SHA-256 do oponente recebido.');
+  onRemoteReady: () => {
+    p2pState.remoteReady = true;
+    ui.appendLog(`${gameState.remoteCaptainName || 'Oponente'} montou a frota e está pronto!`);
+    if (!p2pState.localReady) {
+      ui.setStatus(`${gameState.remoteCaptainName || 'Oponente'} está pronto! Posicione e clique em Iniciar.`);
+    }
+    tryStartP2PCombat();
+  },
+  onRemoteFire: async (coord) => {
+    const ev = engine.resolveIncomingP2PShot(coord);
+    if (!ev.valid) return;
+    p2p.send({
+      type: 'fire_result',
+      coord: ev.coord,
+      hit: ev.hit,
+      sunk: ev.sunk,
+      sunkShip: ev.sunkShip,
+      gameOver: ev.gameOver,
+    });
+
+    sound.playWeaponFire(ev.attackerShip?.weapon);
+    await animator.playAttack(ev, {
+      cinematicEnabled: gameState.cinematicEnabled,
+      onImpact: () => sound.playImpact(ev.hit),
+    });
+
+    ui.appendLog(`${gameState.remoteCaptainName || 'Oponente'} atirou em ${ev.coord}: ${ev.hit ? 'ACERTO' : 'ÁGUA'}.`);
+    refreshAllViews();
+
+    if (ev.gameOver) {
+      p2p.send({ type: 'reveal', ships: engine.sides.player.ships, salt: p2p.localSalt });
+      finishMatch(false);
+    } else {
+      updateTurnStatus();
+    }
+  },
+  onRemoteFireResult: async (payload) => {
+    p2pState.awaitingResult = false;
+    const ev = engine.recordOutgoingP2PResult(payload.coord, payload, gameState.selectedShipId);
+    if (!ev) return;
+
+    gameState.stats.shotsFired += 1;
+    if (ev.hit) gameState.stats.hits += 1;
+    if (ev.sunk) gameState.stats.shipsSunk += 1;
+
+    sound.playWeaponFire(ev.attackerShip?.weapon);
+    await animator.playAttack(ev, {
+      cinematicEnabled: gameState.cinematicEnabled,
+      onImpact: () => sound.playImpact(ev.hit),
+    });
+
+    if (ev.sunk && ev.sunkShip) {
+      ui.appendLog(`Você afundou ${ev.sunkShip.name} em ${ev.coord}!`);
+    } else {
+      ui.appendLog(`Tiro em ${ev.coord}: ${ev.hit ? 'ACERTO' : 'ÁGUA'}.`);
+    }
+
+    refreshAllViews();
+    if (ev.gameOver) {
+      p2p.send({ type: 'reveal', ships: engine.sides.player.ships, salt: p2p.localSalt });
+      finishMatch(true);
+    } else {
+      updateTurnStatus();
+    }
+  },
+  onReveal: async (payload) => {
+    const ok = await p2p.verifyRemoteCommit(payload.ships, payload.salt, p2p.remoteCommitHash);
+    ui.appendLog(
+      ok
+        ? 'Auditoria P2P SHA-256: frota do oponente verificada sem adulteração!'
+        : 'Alerta P2P: falha na verificação SHA-256 da frota do oponente.'
+    );
+  },
+  onRematchVote: (accept) => {
+    p2pState.remoteRematch = accept;
+    if (!accept) {
+      ui.setStatus(`${gameState.remoteCaptainName || 'Oponente'} recusou a revanche.`);
+      ui.appendLog('Oponente encerrou a sessão P2P.');
+      return;
+    }
+    ui.appendLog(`${gameState.remoteCaptainName || 'Oponente'} quer jogar novamente!`);
+    if (p2pState.localRematch === true) {
+      startNewGame({ mode: 'p2p' });
+    } else {
+      ui.setStatus('Oponente pediu revanche! Clique em Jogar Novamente para aceitar.');
+    }
+  },
+  onDisconnected: () => {
+    gameState.p2p.connected = false;
+    ui.setStatus('Oponente P2P desconectado.');
+    ui.appendLog('Conexão P2P encerrada.');
   },
   onError: (msg) => ui.appendLog(`P2P: ${msg}`),
 });
@@ -167,7 +293,7 @@ function refreshAllViews(animateShipId = null) {
 }
 
 function handleAllyCellClick(coord) {
-  if (engine.phase !== 'setup') return;
+  if (engine.phase !== 'setup' || p2pState.localReady) return;
   const placedShipId = gameState.selectedShipId;
   const res = engine.placeShip('player', placedShipId, coord, placementOrientation);
   if (!res.ok) {
@@ -186,7 +312,22 @@ function handleAllyCellClick(coord) {
 }
 
 async function handleAttack(coord, shipIdOverride = null) {
-  if (engine.phase !== 'playing' || engine.turn !== 'player' || isAnimatingTurn) return;
+  if (engine.phase !== 'playing' || engine.turn !== 'player' || isAnimatingTurn || p2pState.awaitingResult) {
+    return;
+  }
+
+  if (gameState.mode === 'p2p') {
+    if (engine.sides.enemy.shotsReceived.has(coord)) {
+      ui.setStatus(`Coordenada ${coord} já foi atacada.`);
+      return;
+    }
+    p2pState.awaitingResult = true;
+    const shipId = shipIdOverride || gameState.selectedShipId;
+    p2p.send({ type: 'fire', coord, shipId });
+    ui.setStatus(`Disparo em ${coord} enviado! Aguardando confirmação...`);
+    return;
+  }
+
   isAnimatingTurn = true;
   sound.startAmbientMusic();
 
@@ -227,7 +368,8 @@ async function handleAttack(coord, shipIdOverride = null) {
     return;
   }
 
-  if (gameState.mode === 'ai' && engine.turn === 'enemy') {
+  if (engine.turn === 'enemy') {
+    updateTurnStatus();
     await executeAITurn();
   }
   isAnimatingTurn = false;
@@ -253,7 +395,7 @@ async function executeAITurn() {
   if (ev.gameOver) {
     finishMatch(false);
   } else {
-    ui.setStatus('Seu turno: selecione um alvo no Radar de Ataque (Vermelho).');
+    updateTurnStatus();
   }
 }
 
@@ -288,7 +430,7 @@ function finishMatch(playerWon) {
   refreshAllViews();
 }
 
-function startNewGame({ mode = 'ai', biome = gameState.biome, seed = null } = {}) {
+function startNewGame({ mode = gameState.mode, biome = gameState.biome, seed = null } = {}) {
   engine.reset();
   ui.hideResultModal();
   gameState.mode = mode;
@@ -296,9 +438,14 @@ function startNewGame({ mode = 'ai', biome = gameState.biome, seed = null } = {}
   if (typeof seed === 'number') gameState.seed = seed;
   gameState.stats = { shotsFired: 0, hits: 0, shipsSunk: 0 };
   gameState.selectedShipId = 'carrier';
+  p2pState.localReady = false;
+  p2pState.remoteReady = false;
+  p2pState.localRematch = null;
+  p2pState.remoteRematch = null;
+  p2pState.awaitingResult = false;
   sceneManager.applyBiome(gameState.biome, gameState.seed);
   ui.clearLog();
-  ui.setStatus('Posicione sua frota ou clique em Posicionar Aleatório.');
+  ui.setStatus('Posicione sua frota ou clique em Aleatório.');
   refreshAllViews();
 }
 
@@ -402,7 +549,7 @@ function bindUI() {
   });
 
   document.getElementById('random-btn').addEventListener('click', () => {
-    if (engine.phase !== 'setup') return;
+    if (engine.phase !== 'setup' || p2pState.localReady) return;
     engine.randomizeFleet('player');
     sound.playSonarPing();
     refreshAllViews();
@@ -413,26 +560,65 @@ function bindUI() {
     ui.setStatus('Frota posicionada! Clique em Iniciar Batalha.');
   });
 
-  document.getElementById('start-btn').addEventListener('click', () => {
+  document.getElementById('start-btn').addEventListener('click', async () => {
     if (engine.phase !== 'setup') return;
     if (!engine.isFleetReady('player')) {
       engine.randomizeFleet('player');
+      refreshAllViews();
     }
+
+    if (gameState.mode === 'p2p') {
+      if (!gameState.p2p.connected) {
+        ui.setStatus('Aguardando o oponente conectar na sala P2P...');
+        return;
+      }
+      const { commitHash } = await p2p.createFleetCommit(engine.sides.player.ships);
+      p2pState.localReady = true;
+      p2p.send({ type: 'ready', commitHash });
+      ui.setStatus(
+        p2pState.remoteReady
+          ? 'Ambos prontos! Iniciando combate...'
+          : 'Frota confirmada! Aguardando oponente montar o painel...'
+      );
+      tryStartP2PCombat();
+      return;
+    }
+
     engine.randomizeFleet('enemy');
     const res = engine.startBattle();
     if (res.ok) {
       sound.startAmbientMusic();
-      ui.setStatus('Batalha iniciada! Ataque no Radar Inimigo (Vermelho).');
-      tts.speak('Batalha iniciada! Selecione as coordenadas de ataque.', 'carrier');
       refreshAllViews();
+      updateTurnStatus();
+      tts.speak('Batalha iniciada! Selecione as coordenadas de ataque.', 'carrier');
     }
   });
 
-  document.getElementById('new-game-btn').addEventListener('click', () => startNewGame());
-  document.getElementById('result-play-again-btn').addEventListener('click', () => startNewGame());
-  document.getElementById('result-close-btn').addEventListener('click', () => ui.hideResultModal());
+  const requestRematch = () => {
+    if (gameState.mode === 'p2p' && gameState.p2p.connected) {
+      p2pState.localRematch = true;
+      p2p.send({ type: 'rematch_vote', accept: true });
+      ui.hideResultModal();
+      if (p2pState.remoteRematch === true) {
+        startNewGame({ mode: 'p2p' });
+      } else {
+        ui.setStatus('Você votou para jogar novamente. Aguardando oponente...');
+      }
+      return;
+    }
+    startNewGame({ mode: 'ai' });
+  };
 
-  // Abas do painel tático
+  document.getElementById('new-game-btn').addEventListener('click', requestRematch);
+  document.getElementById('result-play-again-btn').addEventListener('click', requestRematch);
+  document.getElementById('result-close-btn').addEventListener('click', () => {
+    if (gameState.mode === 'p2p' && engine.phase === 'gameover') {
+      p2pState.localRematch = false;
+      p2p.send({ type: 'rematch_vote', accept: false });
+    }
+    ui.hideResultModal();
+  });
+
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
@@ -447,7 +633,6 @@ function bindUI() {
     });
   });
 
-  // Modal ADMIN
   const adminModal = document.getElementById('admin-modal');
   document.getElementById('admin-open-btn').addEventListener('click', () => {
     adminModal.hidden = false;
@@ -465,7 +650,7 @@ function bindUI() {
   });
 
   document.getElementById('p2p-host-btn').addEventListener('click', () => {
-    gameState.mode = 'p2p';
+    startNewGame({ mode: 'p2p' });
     p2p.init();
     ui.setStatus('Gerando sala P2P...');
   });
@@ -510,7 +695,6 @@ async function bootstrap() {
   enemyRadar.startSweepLoop();
   refreshAllViews();
 
-  // Atualiza clima e hora local em segundo plano
   fetchLocalWeather().then((w) => {
     gameState.weather = w;
     if (gameState.biome === 'realtime') {

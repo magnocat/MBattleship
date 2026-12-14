@@ -326,6 +326,145 @@ export class BattleshipEngine {
   }
 
   /**
+   * Inicia batalha em modo P2P (apenas frota local posicionada).
+   * @param {'player'|'enemy'} startingTurn
+   */
+  startP2PBattle(startingTurn = 'player') {
+    if (!this.isFleetReady('player')) {
+      return { ok: false, reason: 'Posicione seus 5 navios antes de iniciar.' };
+    }
+    this.sides.enemy = createEmptySide();
+    this.phase = 'playing';
+    this.turn = startingTurn;
+    this.winner = null;
+    return { ok: true };
+  }
+
+  /**
+   * Resolve um tiro recebido do oponente P2P contra a frota local.
+   * @param {string} targetCoord
+   */
+  resolveIncomingP2PShot(targetCoord) {
+    if (this.phase !== 'playing') {
+      return { valid: false, reason: 'Partida não está em andamento.' };
+    }
+    const rc = coordToRowCol(targetCoord);
+    if (!rc) return { valid: false, reason: 'Coordenada inválida.' };
+    const coord = rowColToCoord(rc.row, rc.col);
+    const defender = this.sides.player;
+
+    if (defender.shotsReceived.has(coord)) {
+      return { valid: false, reason: `Coordenada ${coord} já atacada.` };
+    }
+
+    const hitShip = defender.ships.find((s) => s.cells.includes(coord)) || null;
+    const hit = Boolean(hitShip);
+    defender.shotsReceived.set(coord, { hit, shipId: hitShip ? hitShip.id : null });
+
+    let sunk = false;
+    let sunkShip = null;
+    if (hitShip) {
+      if (!hitShip.hits.includes(coord)) hitShip.hits.push(coord);
+      if (hitShip.hits.length >= hitShip.size) {
+        hitShip.sunk = true;
+        sunk = true;
+        sunkShip = {
+          id: hitShip.id,
+          name: hitShip.name,
+          size: hitShip.size,
+          cells: [...hitShip.cells],
+          orientation: hitShip.orientation,
+        };
+      }
+    }
+
+    const allSunk = defender.ships.every((s) => s.sunk);
+    if (allSunk) {
+      this.phase = 'gameover';
+      this.winner = 'enemy';
+    } else {
+      this.turn = 'player';
+    }
+
+    const event = {
+      valid: true,
+      attackerSide: 'enemy',
+      defenderSide: 'player',
+      coord,
+      row: rc.row,
+      col: rc.col,
+      hit,
+      sunk,
+      sunkShip,
+      gameOver: allSunk,
+      winner: this.winner,
+      attackerShip: { id: 'cruiser', name: 'Frota Inimiga', weapon: 'missile' },
+      nextTurn: this.turn,
+      turnNumber: this.moveHistory.length + 1,
+    };
+    this.moveHistory.push(event);
+    return event;
+  }
+
+  /**
+   * Registra o resultado retornado pelo oponente P2P no radar de ataque local.
+   * @param {string} targetCoord
+   * @param {object} result
+   * @param {string|null} preferredShipId
+   */
+  recordOutgoingP2PResult(targetCoord, result, preferredShipId = null) {
+    const rc = coordToRowCol(targetCoord);
+    if (!rc) return null;
+    const coord = rowColToCoord(rc.row, rc.col);
+    const enemySide = this.sides.enemy;
+    const attackerShip = this.resolveAttackerShip('player', preferredShipId);
+
+    enemySide.shotsReceived.set(coord, {
+      hit: Boolean(result.hit),
+      shipId: result.sunkShip ? result.sunkShip.id : null,
+    });
+
+    if (result.sunk && result.sunkShip) {
+      const existing = enemySide.ships.find((s) => s.id === result.sunkShip.id);
+      if (!existing) {
+        enemySide.ships.push({
+          ...result.sunkShip,
+          hits: [...result.sunkShip.cells],
+          sunk: true,
+        });
+      }
+    }
+
+    if (result.gameOver) {
+      this.phase = 'gameover';
+      this.winner = 'player';
+    } else {
+      this.turn = 'enemy';
+    }
+
+    const event = {
+      valid: true,
+      attackerSide: 'player',
+      defenderSide: 'enemy',
+      coord,
+      row: rc.row,
+      col: rc.col,
+      hit: Boolean(result.hit),
+      sunk: Boolean(result.sunk),
+      sunkShip: result.sunkShip || null,
+      gameOver: Boolean(result.gameOver),
+      winner: this.winner,
+      attackerShip: attackerShip
+        ? { id: attackerShip.id, name: attackerShip.name, weapon: attackerShip.weapon }
+        : null,
+      nextTurn: this.turn,
+      turnNumber: this.moveHistory.length + 1,
+    };
+    this.moveHistory.push(event);
+    return event;
+  }
+
+  /**
    * Retorna matriz 10x10 para renderização do Radar 2D.
    * @param {'player'|'enemy'} side
    * @param {boolean} revealShips

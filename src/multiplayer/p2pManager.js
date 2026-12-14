@@ -8,6 +8,7 @@ export class P2PManager {
     this.peer = null;
     this.conn = null;
     this.peerId = '';
+    this.isHost = false;
     this.localSalt = '';
     this.localCommitHash = '';
     this.remoteCommitHash = '';
@@ -29,6 +30,7 @@ export class P2PManager {
 
   init(remotePeerId = '') {
     this.destroy();
+    this.isHost = !remotePeerId;
     const stunUrl = import.meta?.env?.VITE_STUN_SERVER || 'stun:stun.l.google.com:19302';
     this.peer = new Peer({
       config: { iceServers: [{ urls: stunUrl }] },
@@ -36,7 +38,7 @@ export class P2PManager {
 
     this.peer.on('open', (id) => {
       this.peerId = id;
-      this.handlers.onReady?.(id);
+      this.handlers.onReady?.(id, this.isHost);
       if (remotePeerId) {
         const conn = this.peer.connect(remotePeerId);
         this._attachConnection(conn);
@@ -55,21 +57,23 @@ export class P2PManager {
   _attachConnection(conn) {
     this.conn = conn;
     conn.on('open', () => {
-      this.handlers.onConnected?.(conn.peer);
+      this.handlers.onConnected?.(conn.peer, this.isHost);
     });
     conn.on('data', (payload) => {
       if (!payload || typeof payload !== 'object' || hasUnsafeKey(payload)) return;
       if (payload.type === 'hello' && typeof payload.captainName === 'string') {
         this.handlers.onRemoteHello?.(sanitizeText(payload.captainName, 24));
-      } else if (payload.type === 'commit' && typeof payload.hash === 'string') {
-        this.remoteCommitHash = payload.hash;
-        this.handlers.onCommit?.(payload.hash);
+      } else if (payload.type === 'ready' && typeof payload.commitHash === 'string') {
+        this.remoteCommitHash = payload.commitHash;
+        this.handlers.onRemoteReady?.(payload.commitHash);
       } else if (payload.type === 'fire' && isValidCoord(payload.coord)) {
         this.handlers.onRemoteFire?.(payload.coord, payload.shipId || null);
-      } else if (payload.type === 'fire_result') {
+      } else if (payload.type === 'fire_result' && isValidCoord(payload.coord)) {
         this.handlers.onRemoteFireResult?.(payload);
       } else if (payload.type === 'reveal') {
         this.handlers.onReveal?.(payload);
+      } else if (payload.type === 'rematch_vote') {
+        this.handlers.onRematchVote?.(Boolean(payload.accept));
       }
     });
     conn.on('close', () => {
@@ -80,7 +84,9 @@ export class P2PManager {
   send(payload) {
     if (this.conn && this.conn.open) {
       this.conn.send(payload);
+      return true;
     }
+    return false;
   }
 
   destroy() {
