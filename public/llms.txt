@@ -1,0 +1,14 @@
+# MBattleship 3D - Guia para Agentes (ASD-STE100)
+
+- Idioma: PT-BR
+- Padrão: ASD-STE100
+- Interface 3D Humana: /index.html
+- Interface Leve para Agentes: /agent.html
+- API no Navegador: window.__MBATTLESHIP_AGENT__ e WebMCP (navigator.modelContext)
+
+## Ferramentas Disponíveis
+1. get_game_state(): Retorna fase, turno, bioma, frota aliada e status da partida.
+2. fire_shot({ coord, shipId }): Dispara contra coordenada inimiga (A1 até J10).
+3. start_new_game({ mode, biome, seed }): Inicia nova partida ("ai" ou "p2p").
+4. get_scoreboard(): Retorna o placar local em texto puro.
+5. export_save_txt(): Exporta o estado atual da partida em formato .txt.

@@ -1,0 +1,17 @@
+{
+  "name": "MBattleship 3D",
+  "description": "Jogo de Batalha Naval 3D com radar tático 2D, biomas procedurais, IA adaptativa, P2P commit-reveal e acessibilidade.",
+  "url": "./index.html",
+  "agent_url": "./agent.html",
+  "llms_txt": "./llms.txt",
+  "webmcp": {
+    "global": "__MBATTLESHIP_AGENT__",
+    "tools": [
+      "get_game_state",
+      "fire_shot",
+      "start_new_game",
+      "get_scoreboard",
+      "export_save_txt"
+    ]
+  }
+}

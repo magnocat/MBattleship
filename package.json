@@ -1,0 +1,41 @@
+{
+  "name": "mbattleship",
+  "version": "1.0.0",
+  "description": "Jogo de Batalha Naval 3D animado no navegador com radar tático 2D, biomas procedurais, IA adaptativa, P2P commit-reveal, HWID em texto puro e WebMCP.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint src tests scripts",
+    "security": "node scripts/security-check.mjs"
+  },
+  "keywords": [
+    "battleship",
+    "3d-battleship",
+    "threejs",
+    "gsap",
+    "webrtc",
+    "peerjs",
+    "adaptive-ai",
+    "webmcp",
+    "accessibility",
+    "opensource"
+  ],
+  "author": "MagnoCat",
+  "license": "MIT",
+  "dependencies": {
+    "gsap": "^3.12.5",
+    "peerjs": "^1.5.4",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.15.0",
+    "eslint": "^9.15.0",
+    "globals": "^15.12.0",
+    "jsdom": "^25.0.1",
+    "vite": "^7.3.7",
+    "vitest": "^4.1.11"
+  }
+}
