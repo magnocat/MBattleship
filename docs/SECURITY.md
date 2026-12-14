@@ -5,12 +5,16 @@
 - O analisador `parseSafeTxtPayload` bloqueia recursivamente `__proto__`, `constructor` e `prototype`.
 - O script `scripts/security-check.mjs` valida os arquivos antes de cada build.
 
-## Como configurar a senha do Modo ADMIN
+## Como funciona a senha do Modo ADMIN?
 
-1. Gere o hash SHA-256 da sua senha no terminal:
+A senha **não** é gerada na hora. O fluxo é o seguinte:
+
+1. **Você escolhe** uma senha secreta sua (ex: `MinhaSenhaForte2026!`) e guarda apenas com você.
+2. **Você gera o hash SHA-256** dessa senha no terminal:
    ```bash
-   node -e "console.log(require('crypto').createHash('sha256').update('SUA_SENHA_FORTE').digest('hex'))"
+   node -e "console.log(require('crypto').createHash('sha256').update('MinhaSenhaForte2026!').digest('hex'))"
    ```
-2. **Para uso local:** copie `.env.example` para `.env.local` e preencha `VITE_ADMIN_PASS_HASH=<seu_hash>`.
-3. **Para o GitHub Pages:** acesse **Settings → Secrets and variables → Actions → New repository secret**, crie `VITE_ADMIN_PASS_HASH` com o hash gerado e rode o workflow `Deploy - GitHub Pages`.
-4. Na interface do jogo, clique no botão **ADMIN** no canto superior direito e informe a senha correspondente.
+3. **Você grava o hash** (e nunca a senha) no GitHub Secret `VITE_ADMIN_PASS_HASH` (ou em `.env.local` para testes locais) e executa o deploy.
+4. **Na hora de entrar no jogo**, clique em **ADMIN** e digite **a sua senha original** (`MinhaSenhaForte2026!`). O navegador calcula o SHA-256 dela e compara com o hash salvo em `VITE_ADMIN_PASS_HASH`.
+
+> Nota: Se você copiou o hash de exemplo que estava em `.env.example` (`8c6976e5...`), a senha correspondente de demonstração é `admin-mchess-2026` — recomendamos gerar o hash da sua própria senha pessoal.

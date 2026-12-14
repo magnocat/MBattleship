@@ -1,10 +1,5 @@
 import * as THREE from 'three';
 
-/**
- * Gerador pseudoaleatório determinístico mulberry32.
- * @param {number} seed
- * @returns {() => number}
- */
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -62,15 +57,17 @@ export const BIOME_PRESETS = {
     sunIntensity: 1.0,
     waveAmplitude: 0.18,
   },
+  space: {
+    skyColor: 0x02030a,
+    fogColor: 0x030512,
+    waterColor: 0x050b1f,
+    ambientIntensity: 0.75,
+    sunColor: 0xa5f3fc,
+    sunIntensity: 1.6,
+    waveAmplitude: 0.05,
+  },
 };
 
-/**
- * Constrói elementos procedurais do bioma selecionado ao redor da arena naval.
- * @param {string} biomeId
- * @param {number} seed
- * @param {boolean} lightMode
- * @returns {{ group: THREE.Group, preset: object, lightningLight: THREE.PointLight | null }}
- */
 export function buildProceduralBiome(biomeId, seed = 1337, lightMode = false) {
   const preset = BIOME_PRESETS[biomeId] || BIOME_PRESETS.calm_sea;
   const rng = mulberry32(seed);
@@ -78,6 +75,49 @@ export function buildProceduralBiome(biomeId, seed = 1337, lightMode = false) {
   let lightningLight = null;
 
   const propCount = lightMode ? 6 : 14;
+
+  if (biomeId === 'space') {
+    // Campo estelar 3D
+    const starCount = lightMode ? 350 : 900;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i += 1) {
+      const r = 45 + rng() * 55;
+      const theta = rng() * Math.PI * 2;
+      const phi = Math.acos(2 * rng() - 1);
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    group.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.35 })));
+
+    // Planeta distante com anel
+    const planet = new THREE.Mesh(
+      new THREE.SphereGeometry(7, 24, 24),
+      new THREE.MeshStandardMaterial({ color: 0x3b0764, roughness: 0.7, metalness: 0.2 })
+    );
+    planet.position.set(-28, 16, -42);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(9, 12.5, 32),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+    );
+    ring.rotation.x = Math.PI * 0.38;
+    planet.add(ring);
+    group.add(planet);
+
+    // Cinturão de asteroides ao redor da arena
+    const astMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
+    for (let i = 0; i < propCount; i += 1) {
+      const angle = rng() * Math.PI * 2;
+      const dist = 17 + rng() * 14;
+      const ast = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 + rng() * 0.9, 0), astMat);
+      ast.position.set(Math.cos(angle) * dist, (rng() - 0.5) * 3.5, Math.sin(angle) * dist);
+      ast.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+      group.add(ast);
+    }
+    return { group, preset, lightningLight };
+  }
 
   if (biomeId === 'arctic') {
     const iceMat = new THREE.MeshStandardMaterial({ color: 0xe2f1f8, roughness: 0.35 });
@@ -120,7 +160,6 @@ export function buildProceduralBiome(biomeId, seed = 1337, lightMode = false) {
       buoy.add(lamp);
       group.add(buoy);
     }
-    // Farol distante
     const tower = new THREE.Mesh(
       new THREE.CylinderGeometry(0.6, 1.0, 6.5, 10),
       new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })
@@ -135,7 +174,6 @@ export function buildProceduralBiome(biomeId, seed = 1337, lightMode = false) {
     lightningLight.position.set(0, 18, -10);
     group.add(lightningLight);
   } else {
-    // Mar calmo: boias de sinalização simples
     const buoyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5 });
     for (let i = 0; i < 4; i += 1) {
       const buoy = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), buoyMat);

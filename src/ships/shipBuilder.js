@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+const gltfLoader = new GLTFLoader();
+const glbCache = new Map();
 
 const MATS = {
   allyHull: new THREE.MeshStandardMaterial({ color: 0x3b4d63, roughness: 0.48, metalness: 0.35 }),
@@ -11,6 +15,10 @@ const MATS = {
   steel: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.65 }),
   white: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }),
   subHull: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.45 }),
+  spaceHullAlly: new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.32, metalness: 0.65 }),
+  spaceHullEnemy: new THREE.MeshStandardMaterial({ color: 0x4c1d24, roughness: 0.32, metalness: 0.65 }),
+  ionAlly: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+  ionEnemy: new THREE.MeshBasicMaterial({ color: 0xf87171 }),
 };
 
 function addHullWithBow(group, length, width, height, hullMat) {
@@ -19,7 +27,6 @@ function addHullWithBow(group, length, width, height, hullMat) {
   body.position.x = -length * 0.08;
   group.add(body);
 
-  // Proa afilada (bow)
   const bowGeo = new THREE.ConeGeometry(width * 0.52, length * 0.28, 4);
   bowGeo.rotateY(Math.PI / 4);
   bowGeo.rotateZ(-Math.PI / 2);
@@ -28,7 +35,6 @@ function addHullWithBow(group, length, width, height, hullMat) {
   bow.position.x = bodyLen * 0.5 - length * 0.08 + length * 0.12;
   group.add(bow);
 
-  // Linha d'água vermelha
   const wl = new THREE.Mesh(new THREE.BoxGeometry(bodyLen * 0.98, 0.1, width * 1.02), MATS.waterline);
   wl.position.set(-length * 0.08, -height * 0.42, 0);
   group.add(wl);
@@ -47,10 +53,74 @@ function addGunTurret(group, x, y, z, scale = 1) {
   group.add(turret);
 }
 
+function buildSpaceship(shipId, side, size) {
+  const group = new THREE.Group();
+  const hullMat = side === 'player' ? MATS.spaceHullAlly : MATS.spaceHullEnemy;
+  const ionMat = side === 'player' ? MATS.ionAlly : MATS.ionEnemy;
+  const length = size * 1.04;
+
+  // Fuselagem principal em formato de ponta de lança espacial
+  const core = new THREE.Mesh(new THREE.ConeGeometry(0.42, length, 6), hullMat);
+  core.rotation.z = -Math.PI / 2;
+  core.scale.set(1, 0.55, 1.35);
+  group.add(core);
+
+  // Asas laterais
+  const wingSpan = shipId === 'carrier' ? 1.55 : shipId === 'battleship' ? 1.25 : 0.98;
+  const wings = new THREE.Mesh(new THREE.BoxGeometry(length * 0.48, 0.08, wingSpan), hullMat);
+  wings.position.x = -length * 0.12;
+  group.add(wings);
+
+  // Ponte / Hangar / Cúpula
+  const bridge = new THREE.Mesh(
+    new THREE.BoxGeometry(length * 0.25, 0.24, 0.34),
+    MATS.steel
+  );
+  bridge.position.set(-length * 0.05, 0.22, 0);
+  group.add(bridge);
+
+  // Propulsores iônicos traseiros
+  for (const tz of [-0.22, 0.22]) {
+    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.28, 8), MATS.steel);
+    engine.rotation.z = Math.PI / 2;
+    engine.position.set(-length * 0.48, 0, tz);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), ionMat);
+    glow.position.set(-length * 0.54, 0, tz);
+    group.add(engine, glow);
+  }
+
+  group.userData = { shipId, side, sunk: false, entering: false, theme: 'space' };
+  return group;
+}
+
 /**
- * Constrói um navio 3D procedural realista com casco afilado, torres, radar e detalhes.
+ * Tenta carregar um modelo .glb exportado do Blender em public/models/.
+ * @param {string} modelKey
+ * @returns {Promise<THREE.Group | null>}
  */
-export function buildProceduralShip(shipId, side, size = 3) {
+export async function loadOptionalGlbModel(modelKey) {
+  if (glbCache.has(modelKey)) {
+    const cached = glbCache.get(modelKey);
+    return cached ? cached.clone() : null;
+  }
+  try {
+    const gltf = await gltfLoader.loadAsync(`./models/${modelKey}.glb`);
+    glbCache.set(modelKey, gltf.scene);
+    return gltf.scene.clone();
+  } catch {
+    glbCache.set(modelKey, null);
+    return null;
+  }
+}
+
+/**
+ * Constrói um navio naval ou nave espacial procedural realista.
+ */
+export function buildProceduralShip(shipId, side, size = 3, theme = 'naval') {
+  if (theme === 'space') {
+    return buildSpaceship(shipId, side, size);
+  }
+
   const group = new THREE.Group();
   const hullMat = side === 'player' ? MATS.allyHull : MATS.enemyHull;
   const accentMat = side === 'player' ? MATS.accentAlly : MATS.accentEnemy;
@@ -76,21 +146,18 @@ export function buildProceduralShip(shipId, side, size = 3) {
     deck.position.set(-0.08, 0.28, 0);
     group.add(deck);
 
-    // Faixas da pista de pouso
     for (let i = -2; i <= 2; i += 1) {
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.06), MATS.white);
       stripe.position.set(i * 0.82, 0.33, 0.12);
       group.add(stripe);
     }
 
-    // Ilha / Torre de controle
     const island = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.26), MATS.superstructure);
     island.position.set(0.45, 0.62, -0.36);
     const radar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.06), accentMat);
     radar.position.set(0.45, 1.05, -0.36);
     group.add(island, radar);
 
-    // Mini-caças no convés
     for (const jx of [-1.2, -0.3]) {
       const jet = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.38, 4), MATS.steel);
       jet.rotation.z = -Math.PI / 2;
@@ -121,7 +188,6 @@ export function buildProceduralShip(shipId, side, size = 3) {
     group.add(bridge, vls, mast);
     addGunTurret(group, -0.8, 0.28, 0, 0.8);
   } else {
-    // Contratorpedeiro
     addHullWithBow(group, length, 0.48, 0.34, hullMat);
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.44, 0.32), MATS.superstructure);
     bridge.position.set(-0.05, 0.38, 0);
@@ -133,6 +199,6 @@ export function buildProceduralShip(shipId, side, size = 3) {
     addGunTurret(group, 0.55, 0.24, 0, 0.65);
   }
 
-  group.userData = { shipId, side, sunk: false, entering: false };
+  group.userData = { shipId, side, sunk: false, entering: false, theme: 'naval' };
   return group;
 }

@@ -184,11 +184,16 @@ export class SceneManager {
     this.waveSpeed = preset.waveAmplitude * 7.5;
     this.scene.add(group);
 
+    this.sunSphere.visible = biomeId !== 'space';
+    if (this.water) {
+      this.water.visible = biomeId !== 'space';
+    }
+
     if (biomeId === 'realtime') {
       this.applySolarTime(new Date());
     } else {
       this.scene.background = new THREE.Color(preset.skyColor);
-      this.scene.fog = new THREE.FogExp2(preset.fogColor, 0.014);
+      this.scene.fog = new THREE.FogExp2(preset.fogColor, biomeId === 'space' ? 0.006 : 0.014);
       this.ambientLight.intensity = preset.ambientIntensity;
       this.sunLight.color.setHex(preset.sunColor);
       this.sunLight.intensity = preset.sunIntensity;

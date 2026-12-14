@@ -9,6 +9,7 @@ export const BIOMES = [
   { id: 'arctic', label: 'Ártico' },
   { id: 'tropical_archipelago', label: 'Arquipélago Tropical' },
   { id: 'industrial_port', label: 'Porto Industrial' },
+  { id: 'space', label: 'Modo Espacial (Spaceships)' },
 ];
 
 export const COLORBLIND_MODES = [
@@ -30,7 +31,7 @@ export function createInitialGameState(seed = Math.floor(Math.random() * 1_000_0
     colorblindMode: 'default',
     lightMode: false,
     gridVisible: true,
-    ttsAutoRead: false, // Desativada por padrão e salva no perfil
+    ttsAutoRead: false,
     cinematicEnabled: true,
     weather: {
       condition: 'clear',
@@ -64,7 +65,7 @@ export function createInitialGameState(seed = Math.floor(Math.random() * 1_000_0
 
 export function serializeGameSnapshot(engine, gameState, hwidHash) {
   return {
-    version: '2.0.0',
+    version: '2.1.0',
     hwidHash,
     savedAt: new Date().toISOString(),
     gameState: {

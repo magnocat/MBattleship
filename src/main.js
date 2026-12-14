@@ -127,10 +127,11 @@ function sync3DFleets(animateShipId = null) {
   }
   sceneManager.shipMeshes.clear();
 
+  const theme = gameState.biome === 'space' ? 'space' : 'naval';
   const placeSide = (side, reveal) => {
     for (const ship of engine.sides[side].ships) {
       if (!reveal && !ship.sunk) continue;
-      const mesh = buildProceduralShip(ship.id, side, ship.size);
+      const mesh = buildProceduralShip(ship.id, side, ship.size, theme);
       const first = sceneManager.coordToWorld(side, ship.cells[0]);
       const last = sceneManager.coordToWorld(side, ship.cells[ship.cells.length - 1]);
       mesh.position.set((first.x + last.x) / 2, 0.16, (first.z + last.z) / 2);
@@ -325,6 +326,7 @@ function bindUI() {
   biomeSel.addEventListener('change', () => {
     gameState.biome = biomeSel.value;
     sceneManager.applyBiome(gameState.biome, gameState.seed);
+    sync3DFleets();
   });
 
   const cbSel = document.getElementById('colorblind-select');
