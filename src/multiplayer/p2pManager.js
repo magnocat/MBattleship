@@ -1,10 +1,7 @@
 import Peer from 'peerjs';
 import { computeSha256 } from '../storage/hwid.js';
-import { hasUnsafeKey, isValidCoord } from '../security/sanitizer.js';
+import { hasUnsafeKey, isValidCoord, sanitizeText } from '../security/sanitizer.js';
 
-/**
- * Gerencia partidas 1 vs 1 via WebRTC (PeerJS) com protocolo Commit-Reveal SHA-256.
- */
 export class P2PManager {
   constructor(handlers = {}) {
     this.handlers = handlers;
@@ -16,10 +13,6 @@ export class P2PManager {
     this.remoteCommitHash = '';
   }
 
-  /**
-   * Gera compromisso SHA-256 do posicionamento da frota local.
-   * @param {object[]} ships
-   */
   async createFleetCommit(ships) {
     this.localSalt = `${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
     const canonical = JSON.stringify(ships.map((s) => ({ id: s.id, cells: s.cells })));
@@ -27,12 +20,6 @@ export class P2PManager {
     return { commitHash: this.localCommitHash, salt: this.localSalt };
   }
 
-  /**
-   * Valida o posicionamento revelado pelo oponente contra o hash recebido no início.
-   * @param {object[]} revealedShips
-   * @param {string} remoteSalt
-   * @param {string} expectedCommitHash
-   */
   async verifyRemoteCommit(revealedShips, remoteSalt, expectedCommitHash) {
     if (!Array.isArray(revealedShips) || typeof remoteSalt !== 'string') return false;
     const canonical = JSON.stringify(revealedShips.map((s) => ({ id: s.id, cells: s.cells })));
@@ -72,7 +59,9 @@ export class P2PManager {
     });
     conn.on('data', (payload) => {
       if (!payload || typeof payload !== 'object' || hasUnsafeKey(payload)) return;
-      if (payload.type === 'commit' && typeof payload.hash === 'string') {
+      if (payload.type === 'hello' && typeof payload.captainName === 'string') {
+        this.handlers.onRemoteHello?.(sanitizeText(payload.captainName, 24));
+      } else if (payload.type === 'commit' && typeof payload.hash === 'string') {
         this.remoteCommitHash = payload.hash;
         this.handlers.onCommit?.(payload.hash);
       } else if (payload.type === 'fire' && isValidCoord(payload.coord)) {

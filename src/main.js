@@ -8,6 +8,7 @@ import {
   serializeGameSnapshot,
 } from './core/gameState.js';
 import { SceneManager } from './rendering/sceneManager.js';
+import { fetchLocalWeather } from './rendering/weatherService.js';
 import { buildProceduralShip } from './ships/shipBuilder.js';
 import { ShipAnimator } from './ships/shipAnimator.js';
 import { Radar2D } from './ui/radar2D.js';
@@ -15,11 +16,12 @@ import { UIController } from './ui/uiController.js';
 import { SoundManager } from './audio/soundManager.js';
 import { TTSManager } from './audio/ttsManager.js';
 import { BattleshipAI } from './ai/battleshipAI.js';
-import { getPlayerProfile, recordMatchResult } from './ai/playerProfile.js';
+import { getPlayerProfile, recordMatchResult, updatePlayerSettings } from './ai/playerProfile.js';
 import { getOrCreateHwidHash } from './storage/hwid.js';
 import { downloadTxtFile, saveMatchTxt } from './storage/txtStorage.js';
 import { addScoreboardEntry, loadScoreboard } from './storage/scoreboard.js';
-import { parseSafeTxtPayload } from './security/sanitizer.js';
+import { parseSafeTxtPayload, sanitizeText } from './security/sanitizer.js';
+import { verifyAdminPassword } from './security/adminAuth.js';
 import { P2PManager } from './multiplayer/p2pManager.js';
 import { registerAgentLayer } from './agent/webmcp.js';
 
@@ -34,8 +36,13 @@ const ui = new UIController({
   hwidDisplay: document.getElementById('hwid-display'),
   statsDisplay: document.getElementById('stats-display'),
   scoreboardList: document.getElementById('scoreboard-list'),
+  p2pBanner: document.getElementById('p2p-banner'),
+  resultModal: document.getElementById('result-modal'),
+  resultTitle: document.getElementById('result-title'),
+  resultSummary: document.getElementById('result-summary'),
 });
 const tts = new TTSManager((text) => ui.setSubtitle(text));
+tts.setVoiceMuted(true);
 
 const sceneManager = new SceneManager(document.getElementById('scene-container'));
 const animator = new ShipAnimator(sceneManager);
@@ -48,6 +55,8 @@ let isAnimatingTurn = false;
 const allyRadar = new Radar2D(document.getElementById('ally-radar'), {
   mode: 'ally',
   onCellActivate: (coord) => handleAllyCellClick(coord),
+  onCellHover: (coord) => handleAllyHover(coord),
+  onRightClick: () => toggleOrientation(),
   onCursorMove: (coord, desc) => {
     if (gameState.ttsAutoRead) tts.speak(`Radar aliado ${coord}, ${desc}`, gameState.selectedShipId);
   },
@@ -67,11 +76,17 @@ const p2p = new P2PManager({
     const url = `${window.location.origin}${window.location.pathname}?sala=${id}`;
     const box = document.getElementById('p2p-link-box');
     if (box) box.textContent = `Convite P2P: ${url}`;
+    ui.setP2PHeader(gameState.captainName, gameState.remoteCaptainName, true);
   },
   onConnected: () => {
     gameState.p2p.connected = true;
+    p2p.send({ type: 'hello', captainName: gameState.captainName });
     ui.setStatus('Oponente P2P conectado!');
     ui.appendLog('Conexão P2P estabelecida.');
+  },
+  onRemoteHello: (name) => {
+    gameState.remoteCaptainName = name || 'Oponente';
+    ui.setP2PHeader(gameState.captainName, gameState.remoteCaptainName, true);
   },
   onCommit: () => {
     ui.appendLog('Compromisso SHA-256 do oponente recebido.');
@@ -79,7 +94,34 @@ const p2p = new P2PManager({
   onError: (msg) => ui.appendLog(`P2P: ${msg}`),
 });
 
-function sync3DFleets() {
+function toggleOrientation() {
+  placementOrientation = placementOrientation === 'H' ? 'V' : 'H';
+  const rotateBtn = document.getElementById('rotate-btn');
+  if (rotateBtn) {
+    rotateBtn.textContent = `Girar: ${placementOrientation === 'H' ? 'Horizontal' : 'Vertical'} (R)`;
+  }
+}
+
+function handleAllyHover(coord) {
+  if (engine.phase !== 'setup' || !coord) {
+    allyRadar.setPreview([], true);
+    return;
+  }
+  const cfg = FLEET_CONFIG.find((s) => s.id === gameState.selectedShipId);
+  if (!cfg) return;
+  const cells = engine.computeShipCells(cfg.size, coord, placementOrientation);
+  if (!cells) {
+    allyRadar.setPreview([coord], false);
+    return;
+  }
+  const occupied = new Set(
+    engine.sides.player.ships.filter((s) => s.id !== cfg.id).flatMap((s) => s.cells)
+  );
+  const valid = !cells.some((c) => occupied.has(c));
+  allyRadar.setPreview(cells, valid);
+}
+
+function sync3DFleets(animateShipId = null) {
   while (sceneManager.shipsGroup.children.length > 0) {
     sceneManager.shipsGroup.remove(sceneManager.shipsGroup.children[0]);
   }
@@ -91,14 +133,18 @@ function sync3DFleets() {
       const mesh = buildProceduralShip(ship.id, side, ship.size);
       const first = sceneManager.coordToWorld(side, ship.cells[0]);
       const last = sceneManager.coordToWorld(side, ship.cells[ship.cells.length - 1]);
-      mesh.position.set((first.x + last.x) / 2, 0.2, (first.z + last.z) / 2);
+      mesh.position.set((first.x + last.x) / 2, 0.16, (first.z + last.z) / 2);
       if (ship.orientation === 'V') {
         mesh.rotation.y = Math.PI / 2;
       }
       mesh.userData.sunk = ship.sunk;
-      if (ship.sunk) mesh.position.y = -1.4;
+      if (ship.sunk) mesh.position.y = -1.5;
       sceneManager.shipsGroup.add(mesh);
       sceneManager.shipMeshes.set(`${side}:${ship.id}`, mesh);
+
+      if (side === 'player' && animateShipId === ship.id && !ship.sunk) {
+        animator.playShipEntry(mesh, ship.id);
+      }
     }
   };
 
@@ -106,33 +152,35 @@ function sync3DFleets() {
   placeSide('enemy', false);
 }
 
-function refreshAllViews() {
+function refreshAllViews(animateShipId = null) {
   allyRadar.setMatrix(engine.getBoardMatrix('player', true));
   enemyRadar.setMatrix(engine.getBoardMatrix('enemy', engine.phase === 'gameover'));
   const afloat = engine.phase === 'setup' ? FLEET_CONFIG : engine.getAfloatShips('player');
-  ui.renderShipSelector(afloat, gameState.selectedShipId, (id) => {
+  ui.renderShipSelector(engine.phase, engine.sides.player.ships, afloat, gameState.selectedShipId, (id) => {
     gameState.selectedShipId = id;
     refreshAllViews();
   });
   ui.updateStats(gameState.stats, hwidHash);
   ui.renderScoreboard(loadScoreboard());
-  sync3DFleets();
+  sync3DFleets(animateShipId);
 }
 
 function handleAllyCellClick(coord) {
   if (engine.phase !== 'setup') return;
-  const res = engine.placeShip('player', gameState.selectedShipId, coord, placementOrientation);
+  const placedShipId = gameState.selectedShipId;
+  const res = engine.placeShip('player', placedShipId, coord, placementOrientation);
   if (!res.ok) {
     ui.setStatus(res.reason);
-    tts.speak(res.reason, gameState.selectedShipId);
+    tts.speak(res.reason, placedShipId);
     return;
   }
+  allyRadar.setPreview([], true);
   sound.playSonarPing();
   const nextUnplaced = FLEET_CONFIG.find(
     (cfg) => !engine.sides.player.ships.some((s) => s.id === cfg.id)
   );
   if (nextUnplaced) gameState.selectedShipId = nextUnplaced.id;
-  refreshAllViews();
+  refreshAllViews(placedShipId);
   ui.setStatus(engine.isFleetReady('player') ? 'Frota pronta! Clique em Iniciar Batalha.' : 'Posicione o próximo navio.');
 }
 
@@ -204,12 +252,16 @@ async function executeAITurn() {
   if (ev.gameOver) {
     finishMatch(false);
   } else {
-    ui.setStatus('Seu turno: selecione um alvo no Radar de Ataque.');
+    ui.setStatus('Seu turno: selecione um alvo no Radar de Ataque (Vermelho).');
   }
 }
 
 function finishMatch(playerWon) {
   ui.setStatus(playerWon ? 'VITÓRIA! Frota inimiga destruída!' : 'DERROTA! Nossa frota foi afundada.');
+  if (playerWon) {
+    sound.playVictoryFanfare();
+    animator.playVictoryFireworks();
+  }
   tts.speak(
     playerWon ? 'Vitória total! Toda a frota inimiga foi neutralizada.' : 'Derrota. Reagrupe a esquadra.',
     'carrier'
@@ -218,18 +270,26 @@ function finishMatch(playerWon) {
     const updated = recordMatchResult(hwidHash, playerWon);
     ai.setLevel(updated.aiLevel);
     addScoreboardEntry(hwidHash, {
-      player: 'Comandante',
+      player: gameState.captainName,
       won: playerWon,
       shots: gameState.stats.shotsFired,
       biome: gameState.biome,
     });
     saveMatchTxt(hwidHash, serializeGameSnapshot(engine, gameState, hwidHash));
   }
+  ui.showResultModal({
+    won: playerWon,
+    captainName: gameState.captainName,
+    shots: gameState.stats.shotsFired,
+    hits: gameState.stats.hits,
+    biome: gameState.biome,
+  });
   refreshAllViews();
 }
 
 function startNewGame({ mode = 'ai', biome = gameState.biome, seed = null } = {}) {
   engine.reset();
+  ui.hideResultModal();
   gameState.mode = mode;
   gameState.biome = biome;
   if (typeof seed === 'number') gameState.seed = seed;
@@ -237,11 +297,23 @@ function startNewGame({ mode = 'ai', biome = gameState.biome, seed = null } = {}
   gameState.selectedShipId = 'carrier';
   sceneManager.applyBiome(gameState.biome, gameState.seed);
   ui.clearLog();
-  ui.setStatus('Posicione sua frota ou clique em Aleatório.');
+  ui.setStatus('Posicione sua frota ou clique em Posicionar Aleatório.');
   refreshAllViews();
 }
 
 function bindUI() {
+  const capInput = document.getElementById('captain-name-input');
+  capInput.value = gameState.captainName;
+  capInput.addEventListener('change', () => {
+    gameState.captainName = sanitizeText(capInput.value, 24) || 'Comandante';
+    capInput.value = gameState.captainName;
+    if (hwidHash) updatePlayerSettings(hwidHash, { captainName: gameState.captainName });
+    if (gameState.mode === 'p2p') {
+      ui.setP2PHeader(gameState.captainName, gameState.remoteCaptainName, true);
+      p2p.send({ type: 'hello', captainName: gameState.captainName });
+    }
+  });
+
   const biomeSel = document.getElementById('biome-select');
   for (const b of BIOMES) {
     const opt = document.createElement('option');
@@ -275,13 +347,29 @@ function bindUI() {
     enemyRadar.setLightMode(gameState.lightMode);
   });
 
+  document.getElementById('grid3d-toggle').addEventListener('change', (ev) => {
+    gameState.gridVisible = ev.target.checked;
+    sceneManager.setGridVisible(gameState.gridVisible);
+  });
+
+  document.querySelectorAll('.cam-btn').forEach((btn) => {
+    btn.addEventListener('click', () => sceneManager.setCameraPreset(btn.dataset.cam));
+  });
+
   document.getElementById('cinematic-toggle').addEventListener('change', (ev) => {
     gameState.cinematicEnabled = ev.target.checked;
   });
 
-  document.getElementById('tts-toggle').addEventListener('change', (ev) => {
+  const ttsToggle = document.getElementById('tts-toggle');
+  const muteVoiceBtn = document.getElementById('mute-voice-btn');
+  ttsToggle.checked = gameState.ttsAutoRead;
+  muteVoiceBtn.textContent = tts.voiceMuted ? 'Vozes (Mudo)' : 'Vozes';
+
+  ttsToggle.addEventListener('change', (ev) => {
     gameState.ttsAutoRead = ev.target.checked;
     tts.setVoiceMuted(!ev.target.checked);
+    muteVoiceBtn.textContent = tts.voiceMuted ? 'Vozes (Mudo)' : 'Vozes';
+    if (hwidHash) updatePlayerSettings(hwidHash, { ttsEnabled: gameState.ttsAutoRead });
   });
 
   document.getElementById('vol-music').addEventListener('input', (ev) => sound.setMusicVolume(ev.target.value));
@@ -297,18 +385,17 @@ function bindUI() {
   });
 
   document.getElementById('vol-voice').addEventListener('input', (ev) => tts.setVoiceVolume(ev.target.value));
-  document.getElementById('mute-voice-btn').addEventListener('click', (ev) => {
+  muteVoiceBtn.addEventListener('click', () => {
     tts.setVoiceMuted(!tts.voiceMuted);
-    ev.target.textContent = tts.voiceMuted ? 'Vozes (Mudo)' : 'Vozes';
+    gameState.ttsAutoRead = !tts.voiceMuted;
+    ttsToggle.checked = gameState.ttsAutoRead;
+    muteVoiceBtn.textContent = tts.voiceMuted ? 'Vozes (Mudo)' : 'Vozes';
+    if (hwidHash) updatePlayerSettings(hwidHash, { ttsEnabled: gameState.ttsAutoRead });
   });
 
-  const rotateBtn = document.getElementById('rotate-btn');
-  const toggleOrientation = () => {
-    placementOrientation = placementOrientation === 'H' ? 'V' : 'H';
-    rotateBtn.textContent = `Orientação: ${placementOrientation === 'H' ? 'Horizontal' : 'Vertical'} (R)`;
-  };
-  rotateBtn.addEventListener('click', toggleOrientation);
+  document.getElementById('rotate-btn').addEventListener('click', toggleOrientation);
   window.addEventListener('keydown', (ev) => {
+    if (ev.target.tagName === 'INPUT') return;
     if (ev.key === 'r' || ev.key === 'R') toggleOrientation();
   });
 
@@ -317,6 +404,10 @@ function bindUI() {
     engine.randomizeFleet('player');
     sound.playSonarPing();
     refreshAllViews();
+    engine.sides.player.ships.forEach((s) => {
+      const m = sceneManager.shipMeshes.get(`player:${s.id}`);
+      if (m) animator.playShipEntry(m, s.id);
+    });
     ui.setStatus('Frota posicionada! Clique em Iniciar Batalha.');
   });
 
@@ -329,13 +420,32 @@ function bindUI() {
     const res = engine.startBattle();
     if (res.ok) {
       sound.startAmbientMusic();
-      ui.setStatus('Batalha iniciada! Ataque no Radar Inimigo.');
+      ui.setStatus('Batalha iniciada! Ataque no Radar Inimigo (Vermelho).');
       tts.speak('Batalha iniciada! Selecione as coordenadas de ataque.', 'carrier');
       refreshAllViews();
     }
   });
 
   document.getElementById('new-game-btn').addEventListener('click', () => startNewGame());
+  document.getElementById('result-play-again-btn').addEventListener('click', () => startNewGame());
+  document.getElementById('result-close-btn').addEventListener('click', () => ui.hideResultModal());
+
+  // Modal ADMIN
+  const adminModal = document.getElementById('admin-modal');
+  document.getElementById('admin-open-btn').addEventListener('click', () => {
+    adminModal.hidden = false;
+  });
+  document.getElementById('admin-close-btn').addEventListener('click', () => {
+    adminModal.hidden = true;
+  });
+  document.getElementById('admin-login-btn').addEventListener('click', async () => {
+    const pass = document.getElementById('admin-pass-input').value;
+    const status = document.getElementById('admin-status');
+    const ok = await verifyAdminPassword(pass);
+    status.textContent = ok
+      ? 'Autenticado como ADMIN! Acesso liberado.'
+      : 'Senha inválida ou VITE_ADMIN_PASS_HASH não configurado.';
+  });
 
   document.getElementById('p2p-host-btn').addEventListener('click', () => {
     gameState.mode = 'p2p';
@@ -368,6 +478,9 @@ async function bootstrap() {
   hwidHash = await getOrCreateHwidHash();
   const profile = getPlayerProfile(hwidHash);
   ai.setLevel(profile.aiLevel);
+  gameState.captainName = profile.captainName || 'Comandante';
+  gameState.ttsAutoRead = Boolean(profile.ttsEnabled);
+  tts.setVoiceMuted(!gameState.ttsAutoRead);
 
   const params = new URLSearchParams(window.location.search);
   const room = params.get('sala');
@@ -379,6 +492,17 @@ async function bootstrap() {
   bindUI();
   enemyRadar.startSweepLoop();
   refreshAllViews();
+
+  // Atualiza clima e hora local em segundo plano
+  fetchLocalWeather().then((w) => {
+    gameState.weather = w;
+    if (gameState.biome === 'realtime') {
+      sceneManager.setWeather(w.condition);
+      const solar = sceneManager.applySolarTime(new Date());
+      const wb = document.getElementById('weather-badge');
+      if (wb) wb.textContent = `${solar.period} • ${w.label} (${Math.round(w.temperature)}°C)`;
+    }
+  });
 
   registerAgentLayer({
     engine,

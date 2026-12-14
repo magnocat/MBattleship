@@ -1,9 +1,9 @@
 import { FLEET_CONFIG } from '../core/battleshipEngine.js';
 import { sanitizeText } from '../security/sanitizer.js';
+import { createShipIcon } from './shipIcons.js';
 
 /**
  * Controlador de interface DOM segura (sem innerHTML).
- * Gerencia HUD, legendas TTS, histórico tático, seletor de navios e modais.
  */
 export class UIController {
   constructor(elements = {}) {
@@ -20,6 +20,18 @@ export class UIController {
     if (this.el.subtitleBox) {
       this.el.subtitleBox.textContent = sanitizeText(text, 220);
     }
+  }
+
+  setP2PHeader(localName, remoteName, active) {
+    if (!this.el.p2pBanner) return;
+    if (!active) {
+      this.el.p2pBanner.hidden = true;
+      return;
+    }
+    this.el.p2pBanner.hidden = false;
+    const l = sanitizeText(localName || 'Comandante', 24);
+    const r = sanitizeText(remoteName || 'Aguardando Oponente...', 24);
+    this.el.p2pBanner.textContent = `P2P: Frota Azul (${l}) vs Frota Vermelha (${r})`;
   }
 
   appendLog(message) {
@@ -39,7 +51,7 @@ export class UIController {
     }
   }
 
-  renderShipSelector(afloatShips, selectedShipId, onSelect) {
+  renderShipSelector(phase, playerShips, afloatShips, selectedShipId, onSelect) {
     const container = this.el.shipSelector;
     if (!container) return;
     while (container.firstChild) {
@@ -47,15 +59,23 @@ export class UIController {
     }
 
     for (const cfg of FLEET_CONFIG) {
-      const ship = afloatShips.find((s) => s.id === cfg.id);
-      const isAfloat = Boolean(ship);
+      const placed = playerShips.find((s) => s.id === cfg.id);
+      const isAfloat = afloatShips.some((s) => s.id === cfg.id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ship-btn';
       if (cfg.id === selectedShipId) btn.classList.add('active');
-      if (!isAfloat) btn.classList.add('sunk');
-      btn.disabled = !isAfloat;
-      btn.textContent = `${cfg.name} (${cfg.size})`;
+      if (phase === 'setup' && placed) btn.classList.add('placed');
+      if (phase !== 'setup' && !isAfloat) btn.classList.add('sunk');
+      btn.disabled = phase !== 'setup' && !isAfloat;
+
+      btn.appendChild(createShipIcon(cfg.id));
+
+      const label = document.createElement('span');
+      const statusTag = phase === 'setup' ? (placed ? ' ✓' : ' •') : '';
+      label.textContent = `${cfg.name} (${cfg.size})${statusTag}`;
+      btn.appendChild(label);
+
       btn.setAttribute('aria-pressed', String(cfg.id === selectedShipId));
       btn.addEventListener('click', () => onSelect(cfg.id));
       container.appendChild(btn);
@@ -91,5 +111,23 @@ export class UIController {
       li.textContent = `${sanitizeText(entry.player, 24)} — ${result} (${entry.shots} tiros, ${entry.biome})`;
       list.appendChild(li);
     }
+  }
+
+  showResultModal({ won, captainName, shots, hits, biome }) {
+    const modal = this.el.resultModal;
+    if (!modal) return;
+    const acc = shots > 0 ? Math.round((hits / shots) * 100) : 0;
+    this.el.resultTitle.textContent = won
+      ? `VITÓRIA DO CAPITÃO ${sanitizeText(captainName, 24).toUpperCase()}!`
+      : `DERROTA DA FROTA DE ${sanitizeText(captainName, 24).toUpperCase()}`;
+    this.el.resultSummary.textContent = won
+      ? `Frota inimiga neutralizada com ${shots} tiros (${acc}% de precisão) no bioma ${biome}.`
+      : `Todos os navios aliados foram afundados após ${shots} disparos.`;
+    modal.classList.toggle('victory', won);
+    modal.hidden = false;
+  }
+
+  hideResultModal() {
+    if (this.el.resultModal) this.el.resultModal.hidden = true;
   }
 }

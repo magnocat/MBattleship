@@ -1,22 +1,40 @@
 import { loadProfileTxt, saveProfileTxt } from '../storage/txtStorage.js';
+import { sanitizeText } from '../security/sanitizer.js';
 
 export function createDefaultProfile(hwidHash) {
   return {
     hwidHash,
+    captainName: 'Comandante',
+    ttsEnabled: false,
     elo: 1000,
     matches: 0,
     wins: 0,
     losses: 0,
-    aiLevel: 1, // 1 = Iniciante, 2 = Tático (Paridade), 3 = Almirante (Mapa de Calor)
+    aiLevel: 1,
   };
 }
 
 export function getPlayerProfile(hwidHash) {
   const loaded = loadProfileTxt(hwidHash);
   if (loaded && typeof loaded.elo === 'number') {
-    return loaded;
+    return {
+      ...createDefaultProfile(hwidHash),
+      ...loaded,
+    };
   }
   const profile = createDefaultProfile(hwidHash);
+  saveProfileTxt(hwidHash, profile);
+  return profile;
+}
+
+export function updatePlayerSettings(hwidHash, patch = {}) {
+  const profile = getPlayerProfile(hwidHash);
+  if (typeof patch.captainName === 'string') {
+    profile.captainName = sanitizeText(patch.captainName, 24) || 'Comandante';
+  }
+  if (typeof patch.ttsEnabled === 'boolean') {
+    profile.ttsEnabled = patch.ttsEnabled;
+  }
   saveProfileTxt(hwidHash, profile);
   return profile;
 }

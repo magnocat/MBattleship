@@ -1,20 +1,34 @@
 import { BOARD_SIZE, COL_LABELS, rowColToCoord } from '../core/battleshipEngine.js';
 
 /**
- * Paletas dedicadas para acessibilidade e daltonismo.
+ * Paletas dedicadas: Aliado em Azul, Inimigo em Vermelho, além de modos de Daltonismo.
  */
 export const RADAR_PALETTES = {
-  default: {
-    bg: '#06141b',
-    grid: '#133c4d',
-    sweep: 'rgba(34, 211, 238, 0.16)',
-    text: '#a5f3fc',
+  default_ally: {
+    bg: '#06192c',
+    grid: '#164e78',
+    sweep: 'rgba(56, 189, 248, 0.16)',
+    text: '#bae6fd',
     ship: '#38bdf8',
-    shipBorder: '#bae6fd',
+    shipBorder: '#e0f2fe',
     miss: '#64748b',
     hit: '#f97316',
     hitBorder: '#fef08a',
     sunk: '#ef4444',
+    sunkBorder: '#ffffff',
+    cursor: '#fde047',
+  },
+  default_enemy: {
+    bg: '#21090e',
+    grid: '#5c1922',
+    sweep: 'rgba(248, 113, 113, 0.18)',
+    text: '#fecaca',
+    ship: '#ef4444',
+    shipBorder: '#fee2e2',
+    miss: '#64748b',
+    hit: '#facc15',
+    hitBorder: '#450a0a',
+    sunk: '#dc2626',
     sunkBorder: '#ffffff',
     cursor: '#fde047',
   },
@@ -76,15 +90,7 @@ export const RADAR_PALETTES = {
   },
 };
 
-/**
- * Renderizador de Radar Tático 2D em Canvas com varredura sonar,
- * codificação dupla (cor + símbolo geométrico) e navegação por teclado.
- */
 export class Radar2D {
-  /**
-   * @param {HTMLCanvasElement} canvas
-   * @param {object} options
-   */
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
@@ -92,6 +98,8 @@ export class Radar2D {
     this.paletteName = options.palette || 'default';
     this.onCellActivate = options.onCellActivate || (() => {});
     this.onCursorMove = options.onCursorMove || (() => {});
+    this.onCellHover = options.onCellHover || (() => {});
+    this.onRightClick = options.onRightClick || (() => {});
     this.cursor = { row: 0, col: 0 };
     this.matrix = [];
     this.sweepAngle = 0;
@@ -103,13 +111,20 @@ export class Radar2D {
     this._bindEvents();
   }
 
+  _resolvePalette() {
+    if (this.paletteName === 'default') {
+      return this.mode === 'ally' ? RADAR_PALETTES.default_ally : RADAR_PALETTES.default_enemy;
+    }
+    return RADAR_PALETTES[this.paletteName] || RADAR_PALETTES.default_enemy;
+  }
+
   setMatrix(matrix) {
     this.matrix = matrix;
     this.render();
   }
 
   setPalette(paletteName) {
-    this.paletteName = RADAR_PALETTES[paletteName] ? paletteName : 'default';
+    this.paletteName = paletteName || 'default';
     this.render();
   }
 
@@ -150,24 +165,47 @@ export class Radar2D {
     return { pad, size, cell };
   }
 
+  _eventToRowCol(ev) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = this.canvas.width / rect.width;
+    const scaleY = this.canvas.height / rect.height;
+    const x = (ev.clientX - rect.left) * scaleX;
+    const y = (ev.clientY - rect.top) * scaleY;
+    const { pad, cell } = this._getMetrics();
+    const col = Math.floor((x - pad) / cell);
+    const row = Math.floor((y - pad) / cell);
+    if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
+      return { row, col, coord: rowColToCoord(row, col) };
+    }
+    return null;
+  }
+
   _bindEvents() {
     this.canvas.setAttribute('tabindex', '0');
     this.canvas.setAttribute('role', 'grid');
 
+    this.canvas.addEventListener('mousemove', (ev) => {
+      const hit = this._eventToRowCol(ev);
+      this.onCellHover(hit ? hit.coord : null);
+    });
+
+    this.canvas.addEventListener('mouseleave', () => {
+      this.onCellHover(null);
+    });
+
+    this.canvas.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      this.onRightClick();
+      const hit = this._eventToRowCol(ev);
+      if (hit) this.onCellHover(hit.coord);
+    });
+
     this.canvas.addEventListener('click', (ev) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const scaleX = this.canvas.width / rect.width;
-      const scaleY = this.canvas.height / rect.height;
-      const x = (ev.clientX - rect.left) * scaleX;
-      const y = (ev.clientY - rect.top) * scaleY;
-      const { pad, cell } = this._getMetrics();
-      const col = Math.floor((x - pad) / cell);
-      const row = Math.floor((y - pad) / cell);
-      if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
-        this.cursor = { row, col };
-        const coord = rowColToCoord(row, col);
-        this.onCursorMove(coord, this._describeCell(row, col));
-        this.onCellActivate(coord);
+      const hit = this._eventToRowCol(ev);
+      if (hit) {
+        this.cursor = { row: hit.row, col: hit.col };
+        this.onCursorMove(hit.coord, this._describeCell(hit.row, hit.col));
+        this.onCellActivate(hit.coord);
         this.render();
       }
     });
@@ -197,6 +235,7 @@ export class Radar2D {
         ev.preventDefault();
         const coord = rowColToCoord(this.cursor.row, this.cursor.col);
         this.onCursorMove(coord, this._describeCell(this.cursor.row, this.cursor.col));
+        this.onCellHover(coord);
         this.render();
       }
     });
@@ -215,14 +254,13 @@ export class Radar2D {
   render() {
     if (!this.ctx) return;
     const ctx = this.ctx;
-    const p = RADAR_PALETTES[this.paletteName] || RADAR_PALETTES.default;
+    const p = this._resolvePalette();
     const { pad, size, cell } = this._getMetrics();
 
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
-    // Rótulos das colunas (A..J) e linhas (1..10)
     ctx.fillStyle = p.text;
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'center';
@@ -233,7 +271,6 @@ export class Radar2D {
       ctx.fillText(String(i + 1), pad / 2, pad + i * cell + cell / 2);
     }
 
-    // Varredura circular de sonar no radar de ataque
     if (this.mode === 'enemy' && !this.lightMode) {
       const cx = pad + size / 2;
       const cy = pad + size / 2;
@@ -256,7 +293,6 @@ export class Radar2D {
       ctx.restore();
     }
 
-    // Células e símbolos geométricos (codificação dupla)
     for (let r = 0; r < BOARD_SIZE; r += 1) {
       for (let c = 0; c < BOARD_SIZE; c += 1) {
         const x = pad + c * cell;
@@ -269,7 +305,7 @@ export class Radar2D {
         ctx.strokeRect(x, y, cell, cell);
 
         if (this.previewCells.includes(coord)) {
-          ctx.fillStyle = this.previewValid ? 'rgba(56, 189, 248, 0.38)' : 'rgba(239, 68, 68, 0.45)';
+          ctx.fillStyle = this.previewValid ? 'rgba(34, 211, 238, 0.45)' : 'rgba(239, 68, 68, 0.55)';
           ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
         }
 
@@ -284,7 +320,6 @@ export class Radar2D {
         }
 
         if (data.sunk) {
-          // Contorno fechado + símbolo de cruz dupla / âncora
           ctx.fillStyle = p.sunk;
           ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
           ctx.strokeStyle = p.sunkBorder;
@@ -299,7 +334,6 @@ export class Radar2D {
           ctx.lineTo(x + cell - 5, cy);
           ctx.stroke();
         } else if (data.shot && data.hit) {
-          // X espesso com borda contrastante
           ctx.strokeStyle = p.hitBorder;
           ctx.lineWidth = 4;
           ctx.beginPath();
@@ -318,7 +352,6 @@ export class Radar2D {
           ctx.lineTo(x + 5, y + cell - 5);
           ctx.stroke();
         } else if (data.shot && !data.hit) {
-          // Ponto azul/cinza suave para água
           ctx.fillStyle = p.miss;
           ctx.beginPath();
           ctx.arc(x + cell / 2, y + cell / 2, Math.max(3, cell * 0.16), 0, Math.PI * 2);
@@ -327,7 +360,6 @@ export class Radar2D {
       }
     }
 
-    // Cursor de teclado
     const cx = pad + this.cursor.col * cell;
     const cy = pad + this.cursor.row * cell;
     ctx.strokeStyle = p.cursor;

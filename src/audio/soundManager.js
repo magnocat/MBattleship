@@ -1,7 +1,14 @@
 /**
- * Gerenciador de Áudio Procedural via Web Audio API.
- * Controles independentes de volume e mudo para Música e Efeitos Sonoros.
+ * Gerenciador de Áudio: faixas MP3 em public/audio/music/ + fallback Web Audio procedural.
  */
+const MUSIC_TRACKS = [
+  './audio/music/batalha-01.mp3',
+  './audio/music/batalha-02.mp3',
+  './audio/music/batalha-03.mp3',
+  './audio/music/batalha-04.mp3',
+  './audio/music/batalha-05.mp3',
+];
+
 export class SoundManager {
   constructor() {
     this.ctx = null;
@@ -11,6 +18,8 @@ export class SoundManager {
     this.sfxMuted = false;
     this.musicOsc = null;
     this.musicGain = null;
+    this.mp3Player = null;
+    this.trackIndex = 0;
   }
 
   _ensureContext() {
@@ -45,29 +54,55 @@ export class SoundManager {
   }
 
   _syncMusicGain() {
+    if (this.mp3Player) {
+      this.mp3Player.volume = this.musicMuted ? 0 : this.musicVolume;
+    }
     if (!this.musicGain || !this.ctx) return;
     const target = this.musicMuted ? 0 : this.musicVolume * 0.12;
     this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
   }
 
   startAmbientMusic() {
+    if (this.mp3Player || this.musicOsc) return;
+
+    if (typeof Audio !== 'undefined') {
+      const audio = new Audio(MUSIC_TRACKS[this.trackIndex]);
+      audio.loop = false;
+      audio.volume = this.musicMuted ? 0 : this.musicVolume;
+      audio.addEventListener('ended', () => {
+        this.trackIndex = (this.trackIndex + 1) % MUSIC_TRACKS.length;
+        audio.src = MUSIC_TRACKS[this.trackIndex];
+        audio.play().catch(() => {});
+      });
+      audio.addEventListener('error', () => {
+        this.mp3Player = null;
+        this._startProceduralDrone();
+      });
+      this.mp3Player = audio;
+      audio.play().catch(() => {
+        this.mp3Player = null;
+        this._startProceduralDrone();
+      });
+      return;
+    }
+    this._startProceduralDrone();
+  }
+
+  _startProceduralDrone() {
     const ctx = this._ensureContext();
     if (!ctx || this.musicOsc) return;
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
-
     osc.type = 'sine';
-    osc.frequency.value = 65.41; // C2 ambiente naval
+    osc.frequency.value = 65.41;
     filter.type = 'lowpass';
     filter.frequency.value = 240;
     gain.gain.value = this.musicMuted ? 0 : this.musicVolume * 0.12;
-
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-
     this.musicOsc = osc;
     this.musicGain = gain;
   }
@@ -139,7 +174,6 @@ export class SoundManager {
       osc.start(now);
       osc.stop(now + 0.42);
     } else {
-      // Míssil / Míssil rápido
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
@@ -182,5 +216,25 @@ export class SoundManager {
     filter.connect(gain);
     gain.connect(ctx.destination);
     noise.start(now);
+  }
+
+  playVictoryFanfare() {
+    const ctx = this._ensureContext();
+    const vol = this._effectiveSfxGain(0.4);
+    if (!ctx || vol <= 0) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * 0.14;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(vol, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.45);
+    });
   }
 }

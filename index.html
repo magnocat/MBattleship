@@ -11,8 +11,13 @@
       <div class="brand">
         <span class="brand-title">MBattleship 3D</span>
         <span id="status-badge" class="badge" role="status" aria-live="polite">Posicione sua frota</span>
+        <span id="weather-badge" class="badge subtle" title="Clima e ciclo solar local">Sol: Tempo Real</span>
       </div>
       <div class="topbar-controls">
+        <label>
+          Capitão:
+          <input type="text" id="captain-name-input" maxlength="24" value="Comandante" aria-label="Nome do Capitão" />
+        </label>
         <label>
           Bioma:
           <select id="biome-select" aria-label="Bioma Marítimo"></select>
@@ -27,19 +32,33 @@
         </label>
         <label class="toggle-label">
           <input type="checkbox" id="cinematic-toggle" checked />
-          Câmera Cinemática
+          Cinemática
         </label>
         <label class="toggle-label">
-          <input type="checkbox" id="tts-toggle" checked />
+          <input type="checkbox" id="tts-toggle" />
           Vozes (TTS)
         </label>
+        <button type="button" id="admin-open-btn" class="mini-btn">ADMIN</button>
       </div>
     </header>
 
+    <div id="p2p-banner" class="p2p-banner" hidden></div>
+
     <main class="layout">
       <section class="viewport-panel" aria-label="Cenário Naval 3D">
+        <div class="camera-bar" aria-label="Controles de Câmera 3D">
+          <button type="button" data-cam="overview" class="mini-btn cam-btn">Câmera Geral</button>
+          <button type="button" data-cam="ally" class="mini-btn cam-btn">Minha Frota</button>
+          <button type="button" data-cam="enemy" class="mini-btn cam-btn">Setor Inimigo</button>
+          <button type="button" data-cam="low" class="mini-btn cam-btn">Nível do Mar</button>
+          <label class="toggle-label">
+            <input type="checkbox" id="grid3d-toggle" checked />
+            Grid 3D
+          </label>
+          <span class="cam-hint">Arraste com o mouse para girar • Scroll para zoom</span>
+        </div>
         <div id="scene-container" class="scene-container"></div>
-        <div id="subtitle-box" class="subtitle-box" aria-live="polite">Aguardando ordens do comandante.</div>
+        <div id="subtitle-box" class="subtitle-box" aria-live="polite">Posicione os 5 navios no Radar Aliado (Azul).</div>
         <div class="audio-bar" aria-label="Controles de Áudio">
           <div class="audio-group">
             <button type="button" id="mute-music-btn" class="mini-btn">Música</button>
@@ -50,7 +69,7 @@
             <input type="range" id="vol-sfx" min="0" max="1" step="0.05" value="0.75" aria-label="Volume dos Efeitos" />
           </div>
           <div class="audio-group">
-            <button type="button" id="mute-voice-btn" class="mini-btn">Vozes</button>
+            <button type="button" id="mute-voice-btn" class="mini-btn">Vozes (Mudo)</button>
             <input type="range" id="vol-voice" min="0" max="1" step="0.05" value="0.85" aria-label="Volume das Vozes" />
           </div>
           <span id="stats-display" class="stats-inline">Tiros: 0 | Acertos: 0 (0%) | Afundados: 0/5</span>
@@ -59,21 +78,24 @@
 
       <aside class="tactical-panel" aria-label="Painel Tático e Radar 2D">
         <div class="setup-bar">
+          <div class="setup-help" id="setup-help">
+            1) Selecione um navio abaixo • 2) Clique no <strong>Radar Aliado (Azul)</strong> para posicionar • Botão direito ou <strong>R</strong> gira H/V.
+          </div>
           <div id="ship-selector" class="ship-selector" aria-label="Seleção de Navio"></div>
           <div class="action-buttons">
-            <button type="button" id="rotate-btn" class="btn">Orientação: Horizontal (R)</button>
-            <button type="button" id="random-btn" class="btn">Aleatório</button>
+            <button type="button" id="rotate-btn" class="btn">Girar: Horizontal (R)</button>
+            <button type="button" id="random-btn" class="btn">Posicionar Aleatório</button>
             <button type="button" id="start-btn" class="btn primary">Iniciar Batalha</button>
             <button type="button" id="new-game-btn" class="btn">Nova Partida</button>
           </div>
         </div>
 
         <div class="radars-grid">
-          <div class="radar-card">
+          <div class="radar-card enemy-card">
             <h2>Radar de Ataque (Inimigo)</h2>
             <canvas id="enemy-radar" width="320" height="320" aria-label="Radar de Ataque Inimigo"></canvas>
           </div>
-          <div class="radar-card">
+          <div class="radar-card ally-card">
             <h2>Radar Aliado (Sua Frota)</h2>
             <canvas id="ally-radar" width="320" height="320" aria-label="Radar Aliado"></canvas>
           </div>
@@ -100,12 +122,38 @@
           </div>
 
           <div class="card">
-            <h3>Placar Local</h3>
+            <h3>Placar de Capitães</h3>
             <ul id="scoreboard-list" class="log-list"></ul>
           </div>
         </div>
       </aside>
     </main>
+
+    <!-- Modal de Vitória / Derrota -->
+    <div id="result-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
+        <h2 id="result-title">Resultado</h2>
+        <p id="result-summary"></p>
+        <div class="action-buttons">
+          <button type="button" id="result-play-again-btn" class="btn primary">Jogar Novamente</button>
+          <button type="button" id="result-close-btn" class="btn">Fechar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal ADMIN -->
+    <div id="admin-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+        <h2 id="admin-title">Modo ADMIN (SHA-256)</h2>
+        <p class="small-note">A senha é validada contra <code>VITE_ADMIN_PASS_HASH</code> (GitHub Secrets / .env.local).</p>
+        <input type="password" id="admin-pass-input" placeholder="Digite a senha ADMIN" aria-label="Senha ADMIN" />
+        <p id="admin-status" class="small-note"></p>
+        <div class="action-buttons">
+          <button type="button" id="admin-login-btn" class="btn primary">Autenticar</button>
+          <button type="button" id="admin-close-btn" class="btn">Fechar</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.js"></script>
   </body>
