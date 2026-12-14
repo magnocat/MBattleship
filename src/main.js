@@ -98,7 +98,7 @@ function toggleOrientation() {
   placementOrientation = placementOrientation === 'H' ? 'V' : 'H';
   const rotateBtn = document.getElementById('rotate-btn');
   if (rotateBtn) {
-    rotateBtn.textContent = `Girar: ${placementOrientation === 'H' ? 'Horizontal' : 'Vertical'} (R)`;
+    rotateBtn.textContent = `Girar: ${placementOrientation} (R)`;
   }
 }
 
@@ -431,6 +431,21 @@ function bindUI() {
   document.getElementById('new-game-btn').addEventListener('click', () => startNewGame());
   document.getElementById('result-play-again-btn').addEventListener('click', () => startNewGame());
   document.getElementById('result-close-btn').addEventListener('click', () => ui.hideResultModal());
+
+  // Abas do painel tático
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.tab-pane').forEach((pane) => {
+        pane.classList.toggle('active', pane.dataset.pane === target);
+      });
+    });
+  });
 
   // Modal ADMIN
   const adminModal = document.getElementById('admin-modal');

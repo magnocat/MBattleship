@@ -7,136 +7,155 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-title">MBattleship 3D</span>
-        <span id="status-badge" class="badge" role="status" aria-live="polite">Posicione sua frota</span>
-        <span id="weather-badge" class="badge subtle" title="Clima e ciclo solar local">Sol: Tempo Real</span>
-      </div>
-      <div class="topbar-controls">
-        <label>
-          Capitão:
-          <input type="text" id="captain-name-input" maxlength="24" value="Comandante" aria-label="Nome do Capitão" />
-        </label>
-        <label>
-          Bioma:
-          <select id="biome-select" aria-label="Bioma Marítimo"></select>
-        </label>
-        <label>
-          Daltonismo:
-          <select id="colorblind-select" aria-label="Modo de Daltonismo"></select>
-        </label>
-        <label class="toggle-label">
-          <input type="checkbox" id="light-mode-toggle" />
-          Modo Leve
-        </label>
-        <label class="toggle-label">
-          <input type="checkbox" id="cinematic-toggle" checked />
-          Cinemática
-        </label>
-        <label class="toggle-label">
-          <input type="checkbox" id="tts-toggle" />
-          Vozes (TTS)
-        </label>
-        <button type="button" id="admin-open-btn" class="mini-btn">ADMIN</button>
-      </div>
-    </header>
-
-    <div id="p2p-banner" class="p2p-banner" hidden></div>
-
-    <main class="layout">
-      <section class="viewport-panel" aria-label="Cenário Naval 3D">
-        <div class="camera-bar" aria-label="Controles de Câmera 3D">
-          <button type="button" data-cam="overview" class="mini-btn cam-btn">Câmera Geral</button>
-          <button type="button" data-cam="ally" class="mini-btn cam-btn">Minha Frota</button>
-          <button type="button" data-cam="enemy" class="mini-btn cam-btn">Setor Inimigo</button>
-          <button type="button" data-cam="low" class="mini-btn cam-btn">Nível do Mar</button>
-          <label class="toggle-label">
-            <input type="checkbox" id="grid3d-toggle" checked />
-            Grid 3D
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-title">MBattleship 3D</span>
+          <span id="status-badge" class="pill accent" role="status" aria-live="polite">Posicione sua frota</span>
+          <span id="weather-badge" class="pill muted" title="Clima e ciclo solar local">Sol: Tempo Real</span>
+        </div>
+        <div id="p2p-banner" class="p2p-banner" hidden></div>
+        <div class="topbar-controls">
+          <label class="field-pill">
+            <span>Capitão</span>
+            <input type="text" id="captain-name-input" maxlength="24" value="Comandante" aria-label="Nome do Capitão" />
           </label>
-          <span class="cam-hint">Arraste com o mouse para girar • Scroll para zoom</span>
+          <label class="field-pill">
+            <span>Cenário</span>
+            <select id="biome-select" aria-label="Bioma Marítimo"></select>
+          </label>
+          <button type="button" id="admin-open-btn" class="pill-btn">ADMIN</button>
         </div>
-        <div id="scene-container" class="scene-container"></div>
-        <div id="subtitle-box" class="subtitle-box" aria-live="polite">Posicione os 5 navios no Radar Aliado (Azul).</div>
-        <div class="audio-bar" aria-label="Controles de Áudio">
-          <div class="audio-group">
-            <button type="button" id="mute-music-btn" class="mini-btn">Música</button>
-            <input type="range" id="vol-music" min="0" max="1" step="0.05" value="0.35" aria-label="Volume da Música" />
-          </div>
-          <div class="audio-group">
-            <button type="button" id="mute-sfx-btn" class="mini-btn">Efeitos</button>
-            <input type="range" id="vol-sfx" min="0" max="1" step="0.05" value="0.75" aria-label="Volume dos Efeitos" />
-          </div>
-          <div class="audio-group">
-            <button type="button" id="mute-voice-btn" class="mini-btn">Vozes (Mudo)</button>
-            <input type="range" id="vol-voice" min="0" max="1" step="0.05" value="0.85" aria-label="Volume das Vozes" />
-          </div>
-          <span id="stats-display" class="stats-inline">Tiros: 0 | Acertos: 0 (0%) | Afundados: 0/5</span>
-        </div>
-      </section>
+      </header>
 
-      <aside class="tactical-panel" aria-label="Painel Tático e Radar 2D">
-        <div class="setup-bar">
-          <div class="setup-help" id="setup-help">
-            1) Selecione um navio abaixo • 2) Clique no <strong>Radar Aliado (Azul)</strong> para posicionar • Botão direito ou <strong>R</strong> gira H/V.
-          </div>
-          <div id="ship-selector" class="ship-selector" aria-label="Seleção de Navio"></div>
-          <div class="action-buttons">
-            <button type="button" id="rotate-btn" class="btn">Girar: Horizontal (R)</button>
-            <button type="button" id="random-btn" class="btn">Posicionar Aleatório</button>
-            <button type="button" id="start-btn" class="btn primary">Iniciar Batalha</button>
-            <button type="button" id="new-game-btn" class="btn">Nova Partida</button>
-          </div>
-        </div>
+      <main class="hud-grid">
+        <!-- Lado Esquerdo: Viewport 3D Fluido com Overlays Flutuantes -->
+        <section class="viewport-stage" aria-label="Cenário Naval 3D">
+          <div id="scene-container" class="scene-container"></div>
 
-        <div class="radars-grid">
-          <div class="radar-card enemy-card">
-            <h2>Radar de Ataque (Inimigo)</h2>
-            <canvas id="enemy-radar" width="320" height="320" aria-label="Radar de Ataque Inimigo"></canvas>
+          <div class="floating-top-bar" aria-label="Controles de Câmera 3D">
+            <button type="button" data-cam="overview" class="glass-btn cam-btn">Geral</button>
+            <button type="button" data-cam="ally" class="glass-btn cam-btn">Frota</button>
+            <button type="button" data-cam="enemy" class="glass-btn cam-btn">Inimigo</button>
+            <button type="button" data-cam="low" class="glass-btn cam-btn">Mar</button>
+            <label class="glass-toggle">
+              <input type="checkbox" id="grid3d-toggle" checked />
+              Grid 3D
+            </label>
           </div>
-          <div class="radar-card ally-card">
-            <h2>Radar Aliado (Sua Frota)</h2>
-            <canvas id="ally-radar" width="320" height="320" aria-label="Radar Aliado"></canvas>
-          </div>
-        </div>
 
-        <div class="meta-grid">
-          <div class="card">
-            <h3>Multiplayer P2P &amp; HWID (.txt)</h3>
-            <p class="small-note">HWID: <code id="hwid-display">...</code></p>
-            <div class="action-buttons">
-              <button type="button" id="p2p-host-btn" class="mini-btn">Criar Sala P2P</button>
-              <button type="button" id="export-txt-btn" class="mini-btn">Exportar .TXT</button>
-              <label class="mini-btn file-label">
-                Importar .TXT
-                <input type="file" id="import-txt-input" accept=".txt" hidden />
-              </label>
+          <div class="floating-bottom-stack">
+            <div id="subtitle-box" class="subtitle-pill" aria-live="polite">
+              Posicione os 5 navios no Radar Aliado (Azul).
             </div>
-            <p id="p2p-link-box" class="small-note"></p>
+            <div class="audio-hud" aria-label="Controles de Áudio e Estatísticas">
+              <div class="audio-group">
+                <button type="button" id="mute-music-btn" class="glass-btn">Música</button>
+                <input type="range" id="vol-music" min="0" max="1" step="0.05" value="0.35" aria-label="Volume da Música" />
+              </div>
+              <div class="audio-group">
+                <button type="button" id="mute-sfx-btn" class="glass-btn">Efeitos</button>
+                <input type="range" id="vol-sfx" min="0" max="1" step="0.05" value="0.75" aria-label="Volume dos Efeitos" />
+              </div>
+              <div class="audio-group">
+                <button type="button" id="mute-voice-btn" class="glass-btn">Vozes (Mudo)</button>
+                <input type="range" id="vol-voice" min="0" max="1" step="0.05" value="0.85" aria-label="Volume das Vozes" />
+              </div>
+              <span id="stats-display" class="stats-inline">Tiros: 0 | Acertos: 0 (0%) | Afundados: 0/5</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Lado Direito: Dock Tático sem Rolagem -->
+        <aside class="tactical-dock" aria-label="Painel Tático e Radar 2D">
+          <div class="dock-section fleet-bar">
+            <div id="ship-selector" class="ship-selector" aria-label="Seleção de Navio"></div>
+            <div class="action-row">
+              <button type="button" id="rotate-btn" class="pill-btn">Girar: H (R)</button>
+              <button type="button" id="random-btn" class="pill-btn">Aleatório</button>
+              <button type="button" id="start-btn" class="pill-btn primary">Iniciar Batalha</button>
+              <button type="button" id="new-game-btn" class="pill-btn">Nova Partida</button>
+            </div>
           </div>
 
-          <div class="card">
-            <h3>Diário de Combate</h3>
-            <ul id="combat-log" class="log-list"></ul>
+          <div class="radars-stage">
+            <div class="radar-tile enemy-tile">
+              <span class="radar-label enemy">Ataque (Inimigo)</span>
+              <div class="canvas-wrap">
+                <canvas id="enemy-radar" width="320" height="320" aria-label="Radar de Ataque Inimigo"></canvas>
+              </div>
+            </div>
+            <div class="radar-tile ally-tile">
+              <span class="radar-label ally">Aliado (Sua Frota)</span>
+              <div class="canvas-wrap">
+                <canvas id="ally-radar" width="320" height="320" aria-label="Radar Aliado"></canvas>
+              </div>
+            </div>
           </div>
 
-          <div class="card">
-            <h3>Placar de Capitães</h3>
-            <ul id="scoreboard-list" class="log-list"></ul>
+          <div class="dock-section tabbed-dock">
+            <div class="tab-bar" role="tablist">
+              <button type="button" class="tab-btn active" data-tab="log" role="tab" aria-selected="true">Diário</button>
+              <button type="button" class="tab-btn" data-tab="score" role="tab" aria-selected="false">Placar</button>
+              <button type="button" class="tab-btn" data-tab="p2p" role="tab" aria-selected="false">P2P &amp; .TXT</button>
+              <button type="button" class="tab-btn" data-tab="opts" role="tab" aria-selected="false">Ajustes</button>
+            </div>
+
+            <div class="tab-body">
+              <div class="tab-pane active" data-pane="log">
+                <ul id="combat-log" class="log-list"></ul>
+              </div>
+              <div class="tab-pane" data-pane="score">
+                <ul id="scoreboard-list" class="log-list"></ul>
+              </div>
+              <div class="tab-pane" data-pane="p2p">
+                <div class="p2p-controls">
+                  <span class="small-note">HWID: <code id="hwid-display">...</code></span>
+                  <div class="action-row">
+                    <button type="button" id="p2p-host-btn" class="pill-btn">Criar Sala P2P</button>
+                    <button type="button" id="export-txt-btn" class="pill-btn">Exportar .TXT</button>
+                    <label class="pill-btn file-label">
+                      Importar .TXT
+                      <input type="file" id="import-txt-input" accept=".txt" hidden />
+                    </label>
+                  </div>
+                  <p id="p2p-link-box" class="small-note"></p>
+                </div>
+              </div>
+              <div class="tab-pane" data-pane="opts">
+                <div class="opts-grid">
+                  <label class="field-pill">
+                    <span>Daltonismo</span>
+                    <select id="colorblind-select" aria-label="Modo de Daltonismo"></select>
+                  </label>
+                  <label class="glass-toggle">
+                    <input type="checkbox" id="light-mode-toggle" />
+                    Modo Leve
+                  </label>
+                  <label class="glass-toggle">
+                    <input type="checkbox" id="cinematic-toggle" checked />
+                    Câmera Cinemática
+                  </label>
+                  <label class="glass-toggle">
+                    <input type="checkbox" id="tts-toggle" />
+                    Narração (TTS)
+                  </label>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      </aside>
-    </main>
+        </aside>
+      </main>
+    </div>
 
     <!-- Modal de Vitória / Derrota -->
     <div id="result-modal" class="modal-backdrop" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="result-title">
         <h2 id="result-title">Resultado</h2>
         <p id="result-summary"></p>
-        <div class="action-buttons">
-          <button type="button" id="result-play-again-btn" class="btn primary">Jogar Novamente</button>
-          <button type="button" id="result-close-btn" class="btn">Fechar</button>
+        <div class="action-row">
+          <button type="button" id="result-play-again-btn" class="pill-btn primary">Jogar Novamente</button>
+          <button type="button" id="result-close-btn" class="pill-btn">Fechar</button>
         </div>
       </div>
     </div>
@@ -145,12 +164,12 @@
     <div id="admin-modal" class="modal-backdrop" hidden>
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-title">
         <h2 id="admin-title">Modo ADMIN (SHA-256)</h2>
-        <p class="small-note">A senha é validada contra <code>VITE_ADMIN_PASS_HASH</code> (GitHub Secrets / .env.local).</p>
-        <input type="password" id="admin-pass-input" placeholder="Digite a senha ADMIN" aria-label="Senha ADMIN" />
+        <p class="small-note">Digite a senha configurada em <code>VITE_ADMIN_PASS_HASH</code>.</p>
+        <input type="password" id="admin-pass-input" placeholder="Senha ADMIN" aria-label="Senha ADMIN" />
         <p id="admin-status" class="small-note"></p>
-        <div class="action-buttons">
-          <button type="button" id="admin-login-btn" class="btn primary">Autenticar</button>
-          <button type="button" id="admin-close-btn" class="btn">Fechar</button>
+        <div class="action-row">
+          <button type="button" id="admin-login-btn" class="pill-btn primary">Autenticar</button>
+          <button type="button" id="admin-close-btn" class="pill-btn">Fechar</button>
         </div>
       </div>
     </div>
